@@ -41,3 +41,9 @@ impl Frame {
         }
     }
 }
+
+fn read_line(buf: &[u8], start: usize) -> Option<(&[u8], usize)> {
+    let rest = buf.get(start..)?;
+    let i = rest.windows(2).position(|w| w == b"\r\n")?;
+    Some((&rest[..i], start + i + 2))
+}
