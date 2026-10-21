@@ -47,3 +47,13 @@ fn read_line(buf: &[u8], start: usize) -> Option<(&[u8], usize)> {
     let i = rest.windows(2).position(|w| w == b"\r\n")?;
     Some((&rest[..i], start + i + 2))
 }
+
+#[derive(Debug, PartialEq)]
+pub struct ParseError(pub String);
+
+fn parse_int(line: &[u8]) -> Result<i64, ParseError> {
+    std::str::from_utf8(line)
+        .ok()
+        .and_then(|s| s.parse::<i64>().ok())
+        .ok_or_else(|| ParseError("invalid integer".into()))
+}
