@@ -57,3 +57,7 @@ fn parse_int(line: &[u8]) -> Result<i64, ParseError> {
         .and_then(|s| s.parse::<i64>().ok())
         .ok_or_else(|| ParseError("invalid integer".into()))
 }
+
+fn to_string(bytes: &[u8]) -> Result<String, ParseError> {
+    String::from_utf8(bytes.to_vec()).map_err(|_| ParseError("invalid UTF-8".into()))
+}
