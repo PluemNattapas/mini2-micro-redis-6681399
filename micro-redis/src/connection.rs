@@ -49,4 +49,8 @@ impl Connection {
             }
         }
     }
+
+    pub async fn write_frame(&mut self, frame: &Frame) -> std::io::Result<()> {
+        self.stream.write_all(&frame.to_bytes()).await
+    }
 }
