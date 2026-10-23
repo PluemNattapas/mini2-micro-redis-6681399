@@ -3,7 +3,7 @@ use tokio::io::{AsyncReadExt, AsyncWriteExt};
 use tokio::net::TcpStream;
 use crate::frame::{self, Frame, ParseError};
 
-const max_buffer: usize = 512 * 1024 * 1024 + 64 * 1024;
+const MAX_BUFFER: usize = 512 * 1024 * 1024 + 64 * 1024;
 
 #[derive(Debug)]
 pub enum ConnError {
@@ -32,7 +32,7 @@ impl Connection {
                 Err(ParseError(msg)) => return Err(ConnError::Protocol(msg)),
             }
 
-            if self.buf.len() > max_buffer {
+            if self.buf.len() > MAX_BUFFER {
                 return Err(ConnError::Protocol("request too large".into()));
             }
 
