@@ -5,6 +5,22 @@ use tokio::net::{TcpListener, TcpStream};
 use connection::{ConnError, Connection};
 use frame::Frame;
 
+
+pub async fn run(listener: TcpListener) {
+    loop {
+        match listener.accept().await {
+            Ok((socket, addr)) => {
+                tokio::spawn(async move {
+                    if let Err(e) = handle_client(socket).await {
+                        eprintln!("client {addr}: {e:?}");
+                    }
+                });
+            }
+            Err(e) => eprintln!("accept failed: {e}"),
+        }
+    }
+}
+
 async fn handle_client(socket: TcpStream) -> Result<(), ConnError> {
     let mut conn = Connection::new(socket);
     loop {
