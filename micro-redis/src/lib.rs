@@ -1,17 +1,24 @@
 pub mod frame;
 pub mod connection;
+pub mod command;
+pub mod store;
 
 use tokio::net::{TcpListener, TcpStream};
 use connection::{ConnError, Connection};
 use frame::Frame;
+use command::Command;
+use std::sync::Arc;
+use store::Store;
 
 
 pub async fn run(listener: TcpListener) {
+    let store = Arc::new(Store::new());
     loop {
         match listener.accept().await {
             Ok((socket, addr)) => {
+                let store = Arc::clone(&store);
                 tokio::spawn(async move {
-                    if let Err(e) = handle_client(socket).await {
+                    if let Err(e) = handle_client(socket, store).await {
                         eprintln!("client {addr}: {e:?}");
                     }
                 });
@@ -21,8 +28,13 @@ pub async fn run(listener: TcpListener) {
     }
 }
 
-async fn handle_client(socket: TcpStream) -> Result<(), ConnError> {
+struct Session {
+    db: usize,
+}
+
+async fn handle_client(socket: TcpStream, store: Arc<Store>) -> Result<(), ConnError> {
     let mut conn = Connection::new(socket);
+    let mut session = Session { db: 0 };
     loop {
         let frame = match conn.read_frame().await {
             Ok(Some(frame)) => frame,
@@ -35,27 +47,37 @@ async fn handle_client(socket: TcpStream) -> Result<(), ConnError> {
             Err(e) => return Err(e),
         };
 
-        let reply = handle_frame(frame);
+        let reply = handle_frame(frame, &store, &mut session);
         conn.write_frame(&reply).await.map_err(ConnError::Io)?;
     }
 }
 
 
-fn handle_frame(frame: Frame) -> Frame {
-    let Frame::Array(items) = frame else {
-        return Frame::Error("ERR Protocol error: expected an array".into());
-    };
-    let Some(Frame::Bulk(name)) = items.first() else {
-        return Frame::Error("ERR Protocol error: expected a command name".into());
-    };
-
-    if name.eq_ignore_ascii_case("PING") {
-        match items.len() {
-            1 => Frame::Simple("PONG".into()),
-            2 => items[1].clone(),
-            _ => Frame::Error("ERR wrong number of arguments for 'ping' command".into()),
-        }
-    } else {
-        Frame::Error(format!("ERR unknown command '{name}'"))
+fn handle_frame(frame: Frame, _store: &Store, _session: &mut Session) -> Frame {
+    match Command::from_frame(frame) {
+        Err(msg) => Frame::Error(msg),
+        Ok(Command::Ping(None)) => Frame::Simple("PONG".into()),
+        Ok(Command::Ping(Some(msg))) => Frame::Bulk(msg),
+        Ok(_) => Frame::Error("ERR not implemented yet".into()),
     }
 }
+
+
+// fn handle_frame(frame: Frame) -> Frame {
+//     let Frame::Array(items) = frame else {
+//         return Frame::Error("ERR Protocol error: expected an array".into());
+//     };
+//     let Some(Frame::Bulk(name)) = items.first() else {
+//         return Frame::Error("ERR Protocol error: expected a command name".into());
+//     };
+
+//     if name.eq_ignore_ascii_case("PING") {
+//         match items.len() {
+//             1 => Frame::Simple("PONG".into()),
+//             2 => items[1].clone(),
+//             _ => Frame::Error("ERR wrong number of arguments for 'ping' command".into()),
+//         }
+//     } else {
+//         Frame::Error(format!("ERR unknown command '{name}'"))
+//     }
+// }
