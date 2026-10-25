@@ -29,3 +29,9 @@ impl Store {
         self.dbs[index].lock().expect("database lock poisoned")
     }
 }
+
+impl Default for Store {
+    fn default() -> Self {
+        Self::new()
+    }
+}
