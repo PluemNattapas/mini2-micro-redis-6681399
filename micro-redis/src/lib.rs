@@ -8,7 +8,7 @@ use connection::{ConnError, Connection};
 use frame::Frame;
 use command::Command;
 use std::sync::Arc;
-use store::Store;
+use store::{Store, Value};
 
 
 pub async fn run(listener: TcpListener) {
@@ -78,10 +78,32 @@ fn handle_frame(frame: Frame, store: &Store, session: &mut Session) -> Frame {
     }
 }
 
-fn execute(cmd: Command, _store: &Store, _db: usize) -> Frame {
+fn execute(cmd: Command, store: &Store, db_index: usize) -> Frame {
+    let mut db = store.lock(db_index);
+
     match cmd {
+        Command::Get { key } => match db.data.get(&key) {
+            None => Frame::NullBulk,
+            Some(Value::Str(s)) => Frame::Bulk(s.clone()),
+            Some(Value::List(_)) => wrong_type(),
+        },
+
+        Command::Set { key, value } => {
+            db.data.insert(key, Value::Str(value));
+            Frame::Simple("OK".into())
+        },
+
+        Command::Exists { keys } => {
+            let count = keys.iter().filter(|k| db.data.contains_key(k.as_str())).count();
+            Frame::Integer(count as i64)
+        },
+
         _ => Frame::Error("ERR not implemented yet".into()),
     }
+}
+
+fn wrong_type() -> Frame {
+    Frame::Error("WRONGTYPE Operation against a key holding the wrong kind of value".into())
 }
 
 
