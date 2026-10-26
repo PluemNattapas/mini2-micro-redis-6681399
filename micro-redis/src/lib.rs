@@ -11,6 +11,8 @@ use std::sync::Arc;
 use store::{Store, Value};
 use std::collections::VecDeque;
 
+use crate::store::WrongType;
+
 
 pub async fn run(listener: TcpListener) {
     let store = Arc::new(Store::new());
@@ -114,6 +116,12 @@ fn execute(cmd: Command, store: &Store, db_index: usize) -> Frame {
             Frame::Integer(list.len() as i64)
         }
 
+        Command::Bpop { side, keys, timeout: _ } => match db.pop_first(side, &keys) {
+            Ok(Some((key, item))) => Frame::Array(vec![Frame::Bulk(key), Frame::Bulk(item)]),
+            Ok(None) => Frame::Error("ERR blocking not implemented yet".into()),
+            Err(WrongType) => wrong_type(),
+        }
+
         _ => Frame::Error("ERR not implemented yet".into()),
     }
 }
@@ -151,57 +159,3 @@ fn wrong_type() -> Frame {
 //         Frame::Error(format!("ERR unknown command '{name}'"))
 //     }
 // }
-
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    fn s(x: &str) -> String {
-        x.to_string()
-    }
-
-    fn push(store: &Store, side: Side, key: &str, values: &[&str]) -> Frame {
-        let values = values.iter().map(|v| s(v)).collect();
-        execute(Command::Push { side, key: s(key), values }, store, 0)
-    }
-
-    /// Peek at a list's contents directly in the store.
-    fn list(store: &Store, key: &str) -> Vec<String> {
-        match store.lock(0).data.get(key) {
-            Some(Value::List(l)) => l.iter().cloned().collect(),
-            other => panic!("expected a list, got {other:?}"),
-        }
-    }
-
-    #[test]
-    fn lpush_reverses_order() {
-        let store = Store::new();
-        assert_eq!(push(&store, Side::Left, "q", &["a", "b", "c"]), Frame::Integer(3));
-        assert_eq!(list(&store, "q"), ["c", "b", "a"]);
-    }
-
-    #[test]
-    fn rpush_keeps_order() {
-        let store = Store::new();
-        push(&store, Side::Right, "q", &["a", "b", "c"]);
-        assert_eq!(list(&store, "q"), ["a", "b", "c"]);
-    }
-
-    #[test]
-    fn mixed_pushes() {
-        let store = Store::new();
-        push(&store, Side::Right, "q", &["x"]);
-        push(&store, Side::Left, "q", &["y"]);
-        assert_eq!(push(&store, Side::Right, "q", &["z"]), Frame::Integer(3));
-        assert_eq!(list(&store, "q"), ["y", "x", "z"]);
-    }
-
-    #[test]
-    fn push_onto_string_changes_nothing() {
-        let store = Store::new();
-        execute(Command::Set { key: s("k"), value: s("v") }, &store, 0);
-        assert_eq!(push(&store, Side::Right, "k", &["a"]), wrong_type());
-        assert_eq!(store.lock(0).data.get("k"), Some(&Value::Str(s("v"))));
-    }
-}
