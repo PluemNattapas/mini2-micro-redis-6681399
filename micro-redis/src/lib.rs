@@ -30,11 +30,12 @@ pub async fn run(listener: TcpListener) {
 
 struct Session {
     db: usize,
+    started: bool,
 }
 
 async fn handle_client(socket: TcpStream, store: Arc<Store>) -> Result<(), ConnError> {
     let mut conn = Connection::new(socket);
-    let mut session = Session { db: 0 };
+    let mut session = Session { db: 0, started: false };
     loop {
         let frame = match conn.read_frame().await {
             Ok(Some(frame)) => frame,
@@ -53,14 +54,45 @@ async fn handle_client(socket: TcpStream, store: Arc<Store>) -> Result<(), ConnE
 }
 
 
-fn handle_frame(frame: Frame, _store: &Store, _session: &mut Session) -> Frame {
-    match Command::from_frame(frame) {
-        Err(msg) => Frame::Error(msg),
-        Ok(Command::Ping(None)) => Frame::Simple("PONG".into()),
-        Ok(Command::Ping(Some(msg))) => Frame::Bulk(msg),
-        Ok(_) => Frame::Error("ERR not implemented yet".into()),
+fn handle_frame(frame: Frame, store: &Store, session: &mut Session) -> Frame {
+    let cmd = match Command::from_frame(frame) {
+        Ok(cmd) => cmd,
+        Err(msg) => return Frame::Error(msg),
+    };
+
+    match cmd {
+        Command::Ping(None) => Frame::Simple("PONG".into()),
+        Command::Ping(Some(msg)) => Frame::Bulk(msg),
+        Command::Select(index) => {
+            if session.started {
+                Frame::Error("ERR SELECT is only allowed at the start of a session".into())
+            } else {
+                session.db = index;
+                Frame::Simple("OK".into())
+            }
+        }
+        data_cmd => {
+            session.started = true;
+            execute(data_cmd, store, session.db)
+        }
     }
 }
+
+fn execute(cmd: Command, _store: &Store, _db: usize) -> Frame {
+    match cmd {
+        _ => Frame::Error("ERR not implemented yet".into()),
+    }
+}
+
+
+// fn handle_frame(frame: Frame, _store: &Store, _session: &mut Session) -> Frame {
+//     match Command::from_frame(frame) {
+//         Err(msg) => Frame::Error(msg),
+//         Ok(Command::Ping(None)) => Frame::Simple("PONG".into()),
+//         Ok(Command::Ping(Some(msg))) => Frame::Bulk(msg),
+//         Ok(_) => Frame::Error("ERR not implemented yet".into()),
+//     }
+// }
 
 
 // fn handle_frame(frame: Frame) -> Frame {
