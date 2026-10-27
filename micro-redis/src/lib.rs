@@ -11,6 +11,8 @@ use std::sync::Arc;
 use store::{Store, Value};
 use std::collections::VecDeque;
 use tokio::sync::oneshot;
+use std::time::Duration;
+use store::WaiterId;
 
 use crate::store::WrongType;
 
@@ -39,7 +41,11 @@ struct Session {
 
 enum Outcome {
     Reply(Frame),
-    Block(oneshot::Receiver<(String, String)>),
+    Block {
+        id: WaiterId,
+        rx: oneshot::Receiver<(String, String)>,
+        timeout: Option<Duration>,
+    },
 }
 
 fn pair(key: String, item: String) -> Frame {
@@ -63,14 +69,43 @@ async fn handle_client(socket: TcpStream, store: Arc<Store>) -> Result<(), ConnE
 
         let reply = match handle_frame(frame, &store, &mut session) {
             Outcome::Reply(frame) => frame,
-            Outcome::Block(rx) => {
-                let (key, item) = rx
-                    .await
-                    .expect("sender is only dropped after delivering or after we stop waiting");
-                pair(key, item)
+            Outcome::Block { id, mut rx, timeout } => {
+                let timer = async {
+                    match timeout {
+                        Some(d) => tokio::time::sleep(d).await,
+                        None => std::future::pending().await,
+                    }
+                };
+                tokio::select! {
+                    delivered = &mut rx => {
+                        let (key, item) = delivered
+                            .expect("sender is only dropped after delivering or after we unblock");
+                        pair(key, item)
+                    }
+
+                    _ = timer => match give_up_waiting(&store, session.db, id, &mut rx) {
+                        Some((key, item)) => pair(key, item),
+                        None => Frame::NullArray,
+                    },
+
+                    _ = conn.closed() => {
+                        store.lock(session.db).unblock(id);
+                        return Ok(());
+                    }
+                }
             }
         };
         conn.write_frame(&reply).await.map_err(ConnError::Io)?;
+    }
+}
+
+
+fn give_up_waiting(store: &Store, db_index: usize, id: WaiterId, rx: &mut oneshot::Receiver<(String, String)>,) -> Option<(String, String)> {
+    let mut db = store.lock(db_index);
+    if db.unblock(id) {
+        None
+    } else {
+        Some(rx.try_recv().expect("a served waiter always has its item"))
     }
 }
 
@@ -136,12 +171,12 @@ fn execute(cmd: Command, store: &Store, db_index: usize) -> Outcome {
             Frame::Integer(len)
         }
 
-        Command::Bpop { side, keys, timeout: _ } => match db.pop_first(side, &keys) {
+        Command::Bpop { side, keys, timeout } => match db.pop_first(side, &keys) {
             Ok(Some((key, item))) => pair(key, item),
             Err(WrongType) => wrong_type(),
             Ok(None) => {
-                let (_id, rx) = db.block(side, keys);
-                return Outcome::Block(rx);
+                let (id, rx) = db.block(side, keys);
+                return Outcome::Block { id, rx, timeout };
             }
         },
 

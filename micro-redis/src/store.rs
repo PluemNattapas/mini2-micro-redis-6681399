@@ -71,6 +71,10 @@ impl Db {
         (id, rx)
     }
 
+    pub fn unblock(&mut self, id: WaiterId) -> bool {
+        self.take_waiter(id).is_some()
+    }
+
     fn take_waiter(&mut self, id: WaiterId) -> Option<Blocked> {
         let waiter = self.blocked.remove(&id)?;
         for key in &waiter.keys {

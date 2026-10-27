@@ -53,4 +53,16 @@ impl Connection {
     pub async fn write_frame(&mut self, frame: &Frame) -> std::io::Result<()> {
         self.stream.write_all(&frame.to_bytes()).await
     }
+
+    pub async fn closed(&mut self) {
+        loop {
+            if self.buf.len() > MAX_BUFFER {
+                return;
+            }
+            match self.stream.read_buf(&mut self.buf).await {
+                Ok(0) | Err(_) => return,
+                Ok(_) => continue,
+            }
+        }
+    }
 }
