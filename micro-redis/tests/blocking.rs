@@ -1,6 +1,8 @@
 mod common;
 
 use redis::aio::MultiplexedConnection;
+use std::time::Duration;
+use tokio::time::sleep;
 
 async fn rpush(con: &mut MultiplexedConnection, key: &str, items: &[&str]) -> i64 {
     redis::cmd("RPUSH").arg(key).arg(items).query_async(con).await.unwrap()
@@ -51,4 +53,113 @@ async fn popping_everything_removes_the_key() {
 
     let n: i64 = redis::cmd("EXISTS").arg("q").query_async(&mut con).await.unwrap();
     assert_eq!(n, 0);
+}
+
+async fn settle() {
+    sleep(Duration::from_millis(100)).await;
+}
+
+#[tokio::test]
+async fn blocked_client_is_woken_by_push() {
+    let port = common::start_server().await;
+    let waiter = tokio::spawn(async move {
+        let mut con = common::connect(port).await;
+        blpop(&mut con, &["q"], 0.0).await
+    });
+    settle().await;
+
+    let mut pusher = common::connect(port).await;
+    assert_eq!(rpush(&mut pusher, "q", &["a", "b", "c"]).await, 3); // length before handoff
+    assert_eq!(waiter.await.unwrap(), Some(("q".into(), "a".into())));
+
+    // what's left: b, c
+    assert_eq!(blpop(&mut pusher, &["q"], 0.0).await, Some(("q".into(), "b".into())));
+    assert_eq!(blpop(&mut pusher, &["q"], 0.0).await, Some(("q".into(), "c".into())));
+}
+
+#[tokio::test]
+async fn first_to_block_is_first_served() {
+    let port = common::start_server().await;
+    let w1 = tokio::spawn(async move {
+        let mut con = common::connect(port).await;
+        blpop(&mut con, &["q"], 0.0).await
+    });
+    settle().await;
+    let w2 = tokio::spawn(async move {
+        let mut con = common::connect(port).await;
+        blpop(&mut con, &["q"], 0.0).await
+    });
+    settle().await;
+
+    let mut pusher = common::connect(port).await;
+    rpush(&mut pusher, "q", &["one"]).await;
+    assert_eq!(w1.await.unwrap(), Some(("q".into(), "one".into())));
+    rpush(&mut pusher, "q", &["two"]).await;
+    assert_eq!(w2.await.unwrap(), Some(("q".into(), "two".into())));
+}
+
+#[tokio::test]
+async fn waiter_on_several_keys() {
+    let port = common::start_server().await;
+    let waiter = tokio::spawn(async move {
+        let mut con = common::connect(port).await;
+        blpop(&mut con, &["a", "b", "c"], 0.0).await
+    });
+    settle().await;
+
+    let mut pusher = common::connect(port).await;
+    rpush(&mut pusher, "b", &["hello"]).await;
+    assert_eq!(waiter.await.unwrap(), Some(("b".into(), "hello".into())));
+}
+
+#[tokio::test]
+async fn push_in_other_database_does_not_wake() {
+    let port = common::start_server().await;
+    let waiter = tokio::spawn(async move {
+        let mut con = common::connect(port).await;
+        let _: () = redis::cmd("SELECT").arg(3).query_async(&mut con).await.unwrap();
+        blpop(&mut con, &["q"], 0.0).await
+    });
+    settle().await;
+
+    let mut db0 = common::connect(port).await;
+    rpush(&mut db0, "q", &["wrong db"]).await;
+    settle().await;
+    assert!(!waiter.is_finished()); // still blocked
+
+    let mut db3 = common::connect(port).await;
+    let _: () = redis::cmd("SELECT").arg(3).query_async(&mut db3).await.unwrap();
+    rpush(&mut db3, "q", &["right db"]).await;
+    assert_eq!(waiter.await.unwrap(), Some(("q".into(), "right db".into())));
+}
+
+#[tokio::test]
+async fn many_waiters_many_pushers_nothing_lost_or_duplicated() {
+    let port = common::start_server().await;
+    let mut waiters = Vec::new();
+    for _ in 0..20 {
+        waiters.push(tokio::spawn(async move {
+            let mut con = common::connect(port).await;
+            blpop(&mut con, &["q"], 0.0).await.unwrap().1
+        }));
+    }
+    settle().await;
+
+    let mut pushers = Vec::new();
+    for i in 0..20 {
+        pushers.push(tokio::spawn(async move {
+            let mut con = common::connect(port).await;
+            rpush(&mut con, "q", &[&i.to_string()]).await;
+        }));
+    }
+    for p in pushers {
+        p.await.unwrap();
+    }
+
+    let mut got: Vec<i32> = Vec::new();
+    for w in waiters {
+        got.push(w.await.unwrap().parse().unwrap());
+    }
+    got.sort();
+    assert_eq!(got, (0..20).collect::<Vec<_>>()); // each item delivered exactly once
 }
