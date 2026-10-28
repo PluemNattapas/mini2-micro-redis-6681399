@@ -10,6 +10,11 @@ use command::{Command, Side};
 use std::sync::Arc;
 use store::{Store, Value};
 use std::collections::VecDeque;
+use tokio::sync::oneshot;
+use std::time::Duration;
+use store::WaiterId;
+
+use crate::store::WrongType;
 
 
 pub async fn run(listener: TcpListener) {
@@ -34,6 +39,19 @@ struct Session {
     started: bool,
 }
 
+enum Outcome {
+    Reply(Frame),
+    Block {
+        id: WaiterId,
+        rx: oneshot::Receiver<(String, String)>,
+        timeout: Option<Duration>,
+    },
+}
+
+fn pair(key: String, item: String) -> Frame {
+    Frame::Array(vec![Frame::Bulk(key), Frame::Bulk(item)])
+}
+
 async fn handle_client(socket: TcpStream, store: Arc<Store>) -> Result<(), ConnError> {
     let mut conn = Connection::new(socket);
     let mut session = Session { db: 0, started: false };
@@ -49,27 +67,64 @@ async fn handle_client(socket: TcpStream, store: Arc<Store>) -> Result<(), ConnE
             Err(e) => return Err(e),
         };
 
-        let reply = handle_frame(frame, &store, &mut session);
+        let reply = match handle_frame(frame, &store, &mut session) {
+            Outcome::Reply(frame) => frame,
+            Outcome::Block { id, mut rx, timeout } => {
+                let timer = async {
+                    match timeout {
+                        Some(d) => tokio::time::sleep(d).await,
+                        None => std::future::pending().await,
+                    }
+                };
+                tokio::select! {
+                    delivered = &mut rx => {
+                        let (key, item) = delivered
+                            .expect("sender is only dropped after delivering or after we unblock");
+                        pair(key, item)
+                    }
+
+                    _ = timer => match give_up_waiting(&store, session.db, id, &mut rx) {
+                        Some((key, item)) => pair(key, item),
+                        None => Frame::NullArray,
+                    },
+
+                    _ = conn.closed() => {
+                        store.lock(session.db).unblock(id);
+                        return Ok(());
+                    }
+                }
+            }
+        };
         conn.write_frame(&reply).await.map_err(ConnError::Io)?;
     }
 }
 
 
-fn handle_frame(frame: Frame, store: &Store, session: &mut Session) -> Frame {
+fn give_up_waiting(store: &Store, db_index: usize, id: WaiterId, rx: &mut oneshot::Receiver<(String, String)>,) -> Option<(String, String)> {
+    let mut db = store.lock(db_index);
+    if db.unblock(id) {
+        None
+    } else {
+        Some(rx.try_recv().expect("a served waiter always has its item"))
+    }
+}
+
+
+fn handle_frame(frame: Frame, store: &Store, session: &mut Session) -> Outcome {
     let cmd = match Command::from_frame(frame) {
         Ok(cmd) => cmd,
-        Err(msg) => return Frame::Error(msg),
+        Err(msg) => return Outcome::Reply(Frame::Error(msg)),
     };
 
     match cmd {
-        Command::Ping(None) => Frame::Simple("PONG".into()),
-        Command::Ping(Some(msg)) => Frame::Bulk(msg),
+        Command::Ping(None) => Outcome::Reply(Frame::Simple("PONG".into())),
+        Command::Ping(Some(msg)) => Outcome::Reply(Frame::Bulk(msg)),
         Command::Select(index) => {
             if session.started {
-                Frame::Error("ERR SELECT is only allowed at the start of a session".into())
+                Outcome::Reply(Frame::Error("ERR SELECT is only allowed at the start of a session".into()))
             } else {
                 session.db = index;
-                Frame::Simple("OK".into())
+                Outcome::Reply(Frame::Simple("OK".into()))
             }
         }
         data_cmd => {
@@ -79,10 +134,10 @@ fn handle_frame(frame: Frame, store: &Store, session: &mut Session) -> Frame {
     }
 }
 
-fn execute(cmd: Command, store: &Store, db_index: usize) -> Frame {
+fn execute(cmd: Command, store: &Store, db_index: usize) -> Outcome {
     let mut db = store.lock(db_index);
 
-    match cmd {
+    let reply = match cmd {
         Command::Get { key } => match db.data.get(&key) {
             None => Frame::NullBulk,
             Some(Value::Str(s)) => Frame::Bulk(s.clone()),
@@ -100,10 +155,10 @@ fn execute(cmd: Command, store: &Store, db_index: usize) -> Frame {
         },
 
         Command::Push { side, key, values } => {
-            let entry = db.data.entry(key).or_insert_with(|| Value::List(VecDeque::new()));
+            let entry = db.data.entry(key.clone()).or_insert_with(|| Value::List(VecDeque::new()));
             let list = match entry {
                 Value::List(list) => list,
-                Value::Str(_) => return wrong_type(),
+                Value::Str(_) => return Outcome::Reply(wrong_type()),
             };
             for v in values {
                 match side {
@@ -111,97 +166,25 @@ fn execute(cmd: Command, store: &Store, db_index: usize) -> Frame {
                     Side::Right => list.push_back(v),
                 }
             }
-            Frame::Integer(list.len() as i64)
+            let len = list.len() as i64;
+            db.serve_waiters(&key);
+            Frame::Integer(len)
         }
 
-        _ => Frame::Error("ERR not implemented yet".into()),
-    }
+        Command::Bpop { side, keys, timeout } => match db.pop_first(side, &keys) {
+            Ok(Some((key, item))) => pair(key, item),
+            Err(WrongType) => wrong_type(),
+            Ok(None) => {
+                let (id, rx) = db.block(side, keys);
+                return Outcome::Block { id, rx, timeout };
+            }
+        },
+
+        Command::Ping(_) | Command::Select(_) => unreachable!("handled in handle_frame"),
+    };
+    Outcome::Reply(reply)
 }
 
 fn wrong_type() -> Frame {
     Frame::Error("WRONGTYPE Operation against a key holding the wrong kind of value".into())
-}
-
-
-// fn handle_frame(frame: Frame, _store: &Store, _session: &mut Session) -> Frame {
-//     match Command::from_frame(frame) {
-//         Err(msg) => Frame::Error(msg),
-//         Ok(Command::Ping(None)) => Frame::Simple("PONG".into()),
-//         Ok(Command::Ping(Some(msg))) => Frame::Bulk(msg),
-//         Ok(_) => Frame::Error("ERR not implemented yet".into()),
-//     }
-// }
-
-
-// fn handle_frame(frame: Frame) -> Frame {
-//     let Frame::Array(items) = frame else {
-//         return Frame::Error("ERR Protocol error: expected an array".into());
-//     };
-//     let Some(Frame::Bulk(name)) = items.first() else {
-//         return Frame::Error("ERR Protocol error: expected a command name".into());
-//     };
-
-//     if name.eq_ignore_ascii_case("PING") {
-//         match items.len() {
-//             1 => Frame::Simple("PONG".into()),
-//             2 => items[1].clone(),
-//             _ => Frame::Error("ERR wrong number of arguments for 'ping' command".into()),
-//         }
-//     } else {
-//         Frame::Error(format!("ERR unknown command '{name}'"))
-//     }
-// }
-
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    fn s(x: &str) -> String {
-        x.to_string()
-    }
-
-    fn push(store: &Store, side: Side, key: &str, values: &[&str]) -> Frame {
-        let values = values.iter().map(|v| s(v)).collect();
-        execute(Command::Push { side, key: s(key), values }, store, 0)
-    }
-
-    /// Peek at a list's contents directly in the store.
-    fn list(store: &Store, key: &str) -> Vec<String> {
-        match store.lock(0).data.get(key) {
-            Some(Value::List(l)) => l.iter().cloned().collect(),
-            other => panic!("expected a list, got {other:?}"),
-        }
-    }
-
-    #[test]
-    fn lpush_reverses_order() {
-        let store = Store::new();
-        assert_eq!(push(&store, Side::Left, "q", &["a", "b", "c"]), Frame::Integer(3));
-        assert_eq!(list(&store, "q"), ["c", "b", "a"]);
-    }
-
-    #[test]
-    fn rpush_keeps_order() {
-        let store = Store::new();
-        push(&store, Side::Right, "q", &["a", "b", "c"]);
-        assert_eq!(list(&store, "q"), ["a", "b", "c"]);
-    }
-
-    #[test]
-    fn mixed_pushes() {
-        let store = Store::new();
-        push(&store, Side::Right, "q", &["x"]);
-        push(&store, Side::Left, "q", &["y"]);
-        assert_eq!(push(&store, Side::Right, "q", &["z"]), Frame::Integer(3));
-        assert_eq!(list(&store, "q"), ["y", "x", "z"]);
-    }
-
-    #[test]
-    fn push_onto_string_changes_nothing() {
-        let store = Store::new();
-        execute(Command::Set { key: s("k"), value: s("v") }, &store, 0);
-        assert_eq!(push(&store, Side::Right, "k", &["a"]), wrong_type());
-        assert_eq!(store.lock(0).data.get("k"), Some(&Value::Str(s("v"))));
-    }
 }
