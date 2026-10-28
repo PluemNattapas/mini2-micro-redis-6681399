@@ -98,7 +98,7 @@ impl Db {
 
             let waiter = self.take_waiter(id).expect("queued waiter is always registered");
             let Some(Value::List(list)) = self.data.get_mut(key) else {
-                unreachable!("cehcked above");
+                unreachable!("checked above");
             };
 
             let item = match waiter.side {
