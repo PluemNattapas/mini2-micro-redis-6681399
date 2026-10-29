@@ -1,6 +1,6 @@
 mod common;
 
-#[tokio::test]
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
 async fn ping_pong() {
     let port = common::start_server().await;
     let mut con = common::connect(port).await;
