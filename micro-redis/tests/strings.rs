@@ -11,14 +11,14 @@ async fn set(con: &mut redis::aio::MultiplexedConnection, key: &str, value: &str
     assert_eq!(ok, "OK");
 }
 
-#[tokio::test]
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
 async fn get_missing_is_nil() {
     let port = common::start_server().await;
     let mut con = common::connect(port).await;
     assert_eq!(get(&mut con, "nope").await, None);
 }
 
-#[tokio::test]
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
 async fn set_then_get() {
     let port = common::start_server().await;
     let mut con = common::connect(port).await;
@@ -26,7 +26,7 @@ async fn set_then_get() {
     assert_eq!(get(&mut con, "name").await, Some("alice".into()));
 }
 
-#[tokio::test]
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
 async fn set_overwrites() {
     let port = common::start_server().await;
     let mut con = common::connect(port).await;
@@ -35,7 +35,7 @@ async fn set_overwrites() {
     assert_eq!(get(&mut con, "k").await, Some("two".into()));
 }
 
-#[tokio::test]
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
 async fn odd_values_survive_the_round_trip() {
     let port = common::start_server().await;
     let mut con = common::connect(port).await;
@@ -45,7 +45,7 @@ async fn odd_values_survive_the_round_trip() {
     }
 }
 
-#[tokio::test]
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
 async fn exists_counts_each_argument() {
     let port = common::start_server().await;
     let mut con = common::connect(port).await;
@@ -58,7 +58,7 @@ async fn exists_counts_each_argument() {
     assert_eq!(n, 2); // duplicates count twice, like real Redis
 }
 
-#[tokio::test]
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
 async fn databases_are_separate() {
     let port = common::start_server().await;
 
@@ -74,7 +74,7 @@ async fn databases_are_separate() {
     assert_eq!(get(&mut also_db3, "k").await, Some("three".into()));
 }
 
-#[tokio::test]
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
 async fn a_finished_write_is_seen_by_every_later_read() {
     // linearizability in its simplest form: once A's SET has returned,
     // any GET that starts afterwards, from ANY client, must see it.
@@ -88,7 +88,7 @@ async fn a_finished_write_is_seen_by_every_later_read() {
     }
 }
 
-#[tokio::test]
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
 async fn many_clients_writing_at_once() {
     let port = common::start_server().await;
     let mut tasks = Vec::new();
@@ -108,7 +108,7 @@ async fn many_clients_writing_at_once() {
     assert_eq!(n, 50); // no write was lost
 }
 
-#[tokio::test]
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
 async fn set_with_options_is_rejected() {
     let port = common::start_server().await;
     let mut con = common::connect(port).await;

@@ -2,7 +2,7 @@ mod common;
 
 use redis::RedisResult;
 
-#[tokio::test]
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
 async fn select_at_start_is_ok() {
     let port = common::start_server().await;
     let mut con = common::connect(port).await;
@@ -11,7 +11,7 @@ async fn select_at_start_is_ok() {
     assert_eq!(r, "OK");
 }
 
-#[tokio::test]
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
 async fn select_twice_before_data_is_ok() {
     let port = common::start_server().await;
     let mut con = common::connect(port).await;
@@ -21,7 +21,7 @@ async fn select_twice_before_data_is_ok() {
     let _: () = redis::cmd("SELECT").arg(2).query_async(&mut con).await.unwrap();
 }
 
-#[tokio::test]
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
 async fn select_after_data_command_fails() {
     let port = common::start_server().await;
     let mut con = common::connect(port).await;
@@ -34,7 +34,7 @@ async fn select_after_data_command_fails() {
     assert!(err.contains("start of a session"), "got: {err}");
 }
 
-#[tokio::test]
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
 async fn failed_argument_check_does_not_end_start() {
     let port = common::start_server().await;
     let mut con = common::connect(port).await;
@@ -44,7 +44,7 @@ async fn failed_argument_check_does_not_end_start() {
     assert_eq!(r, "OK");
 }
 
-#[tokio::test]
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
 async fn select_out_of_range() {
     let port = common::start_server().await;
     let mut con = common::connect(port).await;
@@ -53,7 +53,7 @@ async fn select_out_of_range() {
     assert!(r.unwrap_err().to_string().contains("out of range"));
 }
 
-#[tokio::test]
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
 async fn sessions_are_separate() {
     let port = common::start_server().await;
     let mut a = common::connect(port).await;

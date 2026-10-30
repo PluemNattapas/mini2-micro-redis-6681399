@@ -2,7 +2,7 @@ mod common;
 
 use redis::RedisResult;
 
-#[tokio::test]
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
 async fn pushes_return_new_length() {
     let port = common::start_server().await;
     let mut con = common::connect(port).await;
@@ -15,7 +15,7 @@ async fn pushes_return_new_length() {
     assert_eq!(n, 4);
 }
 
-#[tokio::test]
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
 async fn wrongtype_both_ways() {
     let port = common::start_server().await;
     let mut con = common::connect(port).await;
@@ -29,7 +29,7 @@ async fn wrongtype_both_ways() {
     assert!(r.unwrap_err().to_string().contains("WRONGTYPE"));
 }
 
-#[tokio::test]
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
 async fn set_overwrites_a_list() {
     let port = common::start_server().await;
     let mut con = common::connect(port).await;
@@ -40,7 +40,7 @@ async fn set_overwrites_a_list() {
     assert_eq!(v.as_deref(), Some("now a string"));
 }
 
-#[tokio::test]
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
 async fn exists_sees_lists() {
     let port = common::start_server().await;
     let mut con = common::connect(port).await;
@@ -50,7 +50,7 @@ async fn exists_sees_lists() {
     assert_eq!(n, 1);
 }
 
-#[tokio::test]
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
 async fn concurrent_pushes_lose_nothing() {
     let port = common::start_server().await;
     let mut tasks = Vec::new();

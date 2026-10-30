@@ -15,7 +15,7 @@ async fn blpop(con: &mut MultiplexedConnection, keys: &[&str], timeout: f64) -> 
     redis::cmd("BLPOP").arg(keys).arg(timeout).query_async(con).await.unwrap()
 }
 
-#[tokio::test]
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
 async fn blpop_takes_from_the_left() {
     let port = common::start_server().await;
     let mut con = common::connect(port).await;
@@ -25,7 +25,7 @@ async fn blpop_takes_from_the_left() {
     assert_eq!(blpop(&mut con, &["q"], 1.0).await, Some(("q".into(), "b".into())));
 }
 
-#[tokio::test]
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
 async fn brpop_takes_from_the_right() {
     let port = common::start_server().await;
     let mut con = common::connect(port).await;
@@ -36,7 +36,7 @@ async fn brpop_takes_from_the_right() {
     assert_eq!(r, Some(("q".into(), "c".into())));
 }
 
-#[tokio::test]
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
 async fn first_key_with_items_wins() {
     let port = common::start_server().await;
     let mut con = common::connect(port).await;
@@ -47,7 +47,7 @@ async fn first_key_with_items_wins() {
     assert_eq!(r, Some(("second".into(), "x".into())));
 }
 
-#[tokio::test]
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
 async fn popping_everything_removes_the_key() {
     let port = common::start_server().await;
     let mut con = common::connect(port).await;
@@ -62,7 +62,7 @@ async fn settle() {
     sleep(Duration::from_millis(100)).await;
 }
 
-#[tokio::test]
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
 async fn blocked_client_is_woken_by_push() {
     let port = common::start_server().await;
     let waiter = tokio::spawn(async move {
@@ -80,7 +80,7 @@ async fn blocked_client_is_woken_by_push() {
     assert_eq!(blpop(&mut pusher, &["q"], 0.0).await, Some(("q".into(), "c".into())));
 }
 
-#[tokio::test]
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
 async fn first_to_block_is_first_served() {
     let port = common::start_server().await;
     let w1 = tokio::spawn(async move {
@@ -101,7 +101,7 @@ async fn first_to_block_is_first_served() {
     assert_eq!(w2.await.unwrap(), Some(("q".into(), "two".into())));
 }
 
-#[tokio::test]
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
 async fn waiter_on_several_keys() {
     let port = common::start_server().await;
     let waiter = tokio::spawn(async move {
@@ -115,7 +115,7 @@ async fn waiter_on_several_keys() {
     assert_eq!(waiter.await.unwrap(), Some(("b".into(), "hello".into())));
 }
 
-#[tokio::test]
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
 async fn push_in_other_database_does_not_wake() {
     let port = common::start_server().await;
     let waiter = tokio::spawn(async move {
@@ -136,7 +136,7 @@ async fn push_in_other_database_does_not_wake() {
     assert_eq!(waiter.await.unwrap(), Some(("q".into(), "right db".into())));
 }
 
-#[tokio::test]
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
 async fn many_waiters_many_pushers_nothing_lost_or_duplicated() {
     let port = common::start_server().await;
     let mut waiters = Vec::new();
@@ -167,7 +167,7 @@ async fn many_waiters_many_pushers_nothing_lost_or_duplicated() {
     assert_eq!(got, (0..20).collect::<Vec<_>>()); // each item delivered exactly once
 }
 
-#[tokio::test]
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
 async fn timeout_returns_nil() {
     let port = common::start_server().await;
     let mut con = common::connect(port).await;
@@ -179,7 +179,7 @@ async fn timeout_returns_nil() {
     assert!(waited < Duration::from_secs(2), "returned too late: {waited:?}");
 }
 
-#[tokio::test]
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
 async fn item_arriving_before_timeout_is_delivered() {
     let port = common::start_server().await;
     let waiter = tokio::spawn(async move {
@@ -193,7 +193,7 @@ async fn item_arriving_before_timeout_is_delivered() {
     assert_eq!(waiter.await.unwrap(), Some(("q".into(), "in time".into())));
 }
 
-#[tokio::test]
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
 async fn timed_out_waiter_does_not_take_later_items() {
     let port = common::start_server().await;
     let mut con = common::connect(port).await;
@@ -204,7 +204,7 @@ async fn timed_out_waiter_does_not_take_later_items() {
     assert_eq!(n, 1); // the item is still in the list, not given to the old waiter
 }
 
-#[tokio::test]
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
 async fn disconnected_waiter_does_not_take_items() {
     let port = common::start_server().await;
 
@@ -221,7 +221,7 @@ async fn disconnected_waiter_does_not_take_items() {
     assert_eq!(blpop(&mut con, &["q"], 1.0).await, Some(("q".into(), "precious".into())));
 }
 
-#[tokio::test]
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
 async fn timeouts_and_pushes_racing_lose_nothing() {
     // waiters with tiny timeouts race against pushes; every item must end up
     // either delivered to exactly one waiter or still in the list, never both, never neither
@@ -260,4 +260,52 @@ async fn timeouts_and_pushes_racing_lose_nothing() {
 
     all.sort();
     assert_eq!(all, (0..30).collect::<Vec<_>>()); // each item exactly once
+}
+
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn one_push_serves_several_waiters_in_order() {
+    let port = common::start_server().await;
+    let w1 = tokio::spawn(async move {
+        let mut con = common::connect(port).await;
+        blpop(&mut con, &["q"], 0.0).await
+    });
+    settle().await;
+    let w2 = tokio::spawn(async move {
+        let mut con = common::connect(port).await;
+        blpop(&mut con, &["q"], 0.0).await
+    });
+    settle().await;
+
+    let mut pusher = common::connect(port).await;
+    assert_eq!(rpush(&mut pusher, "q", &["a", "b", "c"]).await, 3);
+    assert_eq!(w1.await.unwrap(), Some(("q".into(), "a".into())));
+    assert_eq!(w2.await.unwrap(), Some(("q".into(), "b".into())));
+    assert_eq!(blpop(&mut pusher, &["q"], 0.1).await, Some(("q".into(), "c".into())));
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn duplicate_keys_are_served_once() {
+    let port = common::start_server().await;
+    let waiter = tokio::spawn(async move {
+        let mut con = common::connect(port).await;
+        blpop(&mut con, &["q", "q"], 0.0).await
+    });
+    settle().await;
+
+    let mut pusher = common::connect(port).await;
+    rpush(&mut pusher, "q", &["one", "two"]).await;
+    assert_eq!(waiter.await.unwrap(), Some(("q".into(), "one".into())));
+    // "two" must still be there: the waiter was not served twice
+    assert_eq!(blpop(&mut pusher, &["q"], 0.1).await, Some(("q".into(), "two".into())));
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn connection_still_works_after_timeout() {
+    let port = common::start_server().await;
+    let mut con = common::connect(port).await;
+    assert_eq!(blpop(&mut con, &["q"], 0.1).await, None);
+
+    let pong: String = redis::cmd("PING").query_async(&mut con).await.unwrap();
+    assert_eq!(pong, "PONG");
 }
