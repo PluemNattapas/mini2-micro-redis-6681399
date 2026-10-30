@@ -55,7 +55,7 @@ async fn queue_conservation_and_per_producer_order() {
     for c in consumers {
         let got = c.await.unwrap();
         // per-producer order: within one consumer, each producer's seq numbers only increase
-        let mut last = vec![None::<usize>; PRODUCERS];
+        let mut last = [None::<usize>; PRODUCERS];
         for &(p, i) in &got {
             if let Some(prev) = last[p] {
                 assert!(i > prev, "producer {p}: got {i} after {prev}");

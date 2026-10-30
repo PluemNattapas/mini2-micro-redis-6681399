@@ -1,3 +1,5 @@
+#![allow(dead_code)]
+
 use tokio::net::TcpListener;
 use std::time::Duration;
 use tokio::io::{AsyncReadExt, AsyncWriteExt};
